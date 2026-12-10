@@ -227,8 +227,16 @@
       }
       setMsg("Açılıyor…", 100);
       const gz = new Blob(parts);
-      const raw = await new Response(gz.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
-      return URL.createObjectURL(new Blob([raw], { type: "application/wasm" }));
+      // new Response(stream).blob() buyuk akislarda "Failed to fetch" ile dusuyor;
+      // akisi parca parca okuyup Blob'u kendimiz kuruyoruz.
+      const reader = gz.stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+      const chunks = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      return URL.createObjectURL(new Blob(chunks, { type: "application/wasm" }));
     }
 
     function startTerminal(imageUrl) {

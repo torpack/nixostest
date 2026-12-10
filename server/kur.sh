@@ -23,6 +23,8 @@ log "1/5 Paketler kuruluyor (incus, ttyd)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y incus ttyd openssl
+# Paketin kendi ttyd servisi (localhost:7681, login) gereksiz; kapat.
+systemctl disable --now ttyd.service 2>/dev/null || true
 
 log "2/5 Incus hazirlaniyor"
 if ! incus storage list --format csv 2>/dev/null | grep -q .; then

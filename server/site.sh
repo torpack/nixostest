@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# kur.sh'den SONRA calistirilir. NixOS konteynerinin icindeki nginx'i one koyar:
+#
+#   https://<IP-tireli>.sslip.io/            -> docs/ sitesi (Nix tarayicida, WASM)
+#   https://<IP-tireli>.sslip.io/terminal/   -> gercek NixOS web terminali (ttyd)
+#   http://<IP>/                             -> yukaridaki HTTPS adrese yonlendirir
+#
+# Sertifika Let's Encrypt'ten NixOS'un kendi ACME modulu ile alinir. HTTPS
+# sart: tarayicilar WASM demosunun ihtiyac duydugu SharedArrayBuffer'i sadece
+# guvenli baglamda (HTTPS) acar.
+#
+# Kullanim (root olarak, sunucuda):
+#   # bilgisayarda:  tar -C docs -czf site.tar.gz . && scp site.tar.gz server/site.sh root@SUNUCU:/root/
+#   SITE_TAR=/root/site.tar.gz bash /root/site.sh
+#
+# Tekrar calistirmak guvenlidir.
+set -euo pipefail
+
+CONTAINER=nixos
+SITE_TAR=${SITE_TAR:-/root/site.tar.gz}
+PASS_FILE=/root/nixos-web-parola.txt
+USER_FILE=/root/nixos-web-kullanici.txt
+WEB_USER="$(cat "$USER_FILE" 2>/dev/null || echo nix)"
+IP="$(hostname -I | awk '{print $1}')"
+DOMAIN="${DOMAIN:-${IP//./-}.sslip.io}"
+BRIDGE_IP="$(ip -4 -o addr show incusbr0 | awk '{print $4}' | cut -d/ -f1)"
+
+log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+cx() { incus exec "$CONTAINER" --env PATH=/run/wrappers/bin:/run/current-system/sw/bin -- "$@"; }
+
+[ -s "$PASS_FILE" ] || { echo "Once kur.sh calistirilmali ($PASS_FILE yok)." >&2; exit 1; }
+WEB_PASS="$(cat "$PASS_FILE")"
+
+log "1/5 Site dosyalari NixOS icine kopyalaniyor"
+if [ -f "$SITE_TAR" ]; then
+  cx mkdir -p /srv/site
+  incus file push "$SITE_TAR" "$CONTAINER/root/site.tar.gz"
+  cx sh -c 'rm -rf /srv/site/* && tar -C /srv/site -xzf /root/site.tar.gz && chmod -R a+rX /srv/site && rm /root/site.tar.gz'
+else
+  echo "$SITE_TAR yok, mevcut /srv/site korunuyor."
+fi
+
+log "2/5 Web terminali (ttyd) sadece konteyner koprusune ($BRIDGE_IP:7681) aliniyor"
+cat > /etc/systemd/system/nixos-web.service <<EOF
+[Unit]
+Description=NixOS web terminali (ttyd), NixOS icindeki nginx /terminal/ uzerinden yayinlar
+After=network-online.target incus.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ttyd -W -i incusbr0 -p 7681 -b /terminal -t titleFixed=NixOS -t fontSize=15 -c ${WEB_USER}:${WEB_PASS} /usr/bin/incus exec ${CONTAINER} --env TERM=xterm-256color -- /run/current-system/sw/bin/bash -l
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 600 /etc/systemd/system/nixos-web.service
+systemctl daemon-reload
+systemctl enable nixos-web.service
+systemctl restart nixos-web.service
+
+log "3/5 NixOS yapilandirmasi: nginx + Let's Encrypt (/etc/nixos/site.nix)"
+cx sh -c 'cat > /etc/nixos/site.nix' <<EOF
+# Ubuntu sunucusundaki site.sh tarafindan yazildi.
+{ ... }:
+let
+  # WebAssembly + SharedArrayBuffer icin cross-origin isolation basliklari
+  coi = ''
+    add_header Cross-Origin-Opener-Policy same-origin always;
+    add_header Cross-Origin-Embedder-Policy require-corp always;
+    add_header Cross-Origin-Resource-Policy same-origin always;
+  '';
+in
+{
+  security.acme.acceptTerms = true;
+
+  services.nginx = {
+    enable = true;
+    recommendedProxySettings = true;
+    recommendedTlsSettings = true;
+    recommendedGzipSettings = true;
+
+    virtualHosts."${DOMAIN}" = {
+      enableACME = true;
+      forceSSL = true;
+      root = "/srv/site";
+      locations."/".extraConfig = coi;
+      locations."= /terminal".return = "301 /terminal/";
+      locations."/terminal/" = {
+        proxyPass = "http://${BRIDGE_IP}:7681";
+        proxyWebsockets = true;
+      };
+    };
+
+    # IP ile gelenleri alan adina yonlendir
+    virtualHosts."ip-yonlendirme" = {
+      default = true;
+      locations."/".return = "301 https://${DOMAIN}\$request_uri";
+    };
+  };
+
+  networking.firewall.allowedTCPPorts = [ 80 443 ];
+}
+EOF
+if ! cx grep -q 'site.nix' /etc/nixos/configuration.nix; then
+  cx sed -i '0,/imports = \[/s//imports = [ .\/site.nix/' /etc/nixos/configuration.nix
+fi
+
+log "4/5 Sunucunun 80/443 portlari NixOS'a baglaniyor"
+# Eski 8080 denemesini kaldir
+incus config device remove "$CONTAINER" site >/dev/null 2>&1 || true
+for p in 80 443; do
+  if ! incus config device show "$CONTAINER" | grep -q "^web$p:"; then
+    incus config device add "$CONTAINER" "web$p" proxy listen=tcp:0.0.0.0:$p connect=tcp:127.0.0.1:$p
+  fi
+done
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+  ufw allow 80/tcp; ufw allow 443/tcp
+fi
+
+log "5/5 nixos-rebuild switch (sertifika alinir, birkac dakika surebilir)"
+cx sh -lc 'nixos-rebuild switch'
+# ACME bitene kadar bekle
+for _ in $(seq 1 60); do
+  if curl -fsS -o /dev/null "https://${DOMAIN}/" 2>/dev/null; then break; fi
+  sleep 5
+done
+
+curl -fsS -o /dev/null -w "Site HTTPS %{http_code}\n" "https://${DOMAIN}/"
+curl -sS -o /dev/null -w "Terminal (parolasiz, 401 beklenir) %{http_code}\n" "https://${DOMAIN}/terminal/"
+cat <<EOF
+
+=====================================================
+  HAZIR!
+  Site (Nix tarayicida):  https://${DOMAIN}/
+  Gercek NixOS terminali: https://${DOMAIN}/terminal/
+    Kullanici adi: ${WEB_USER}
+    Parola:        ${WEB_PASS}   (${PASS_FILE})
+=====================================================
+EOF
