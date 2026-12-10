@@ -6,7 +6,8 @@
 
 | Adres | Ne |
 |---|---|
-| https://212-16-94-232.sslip.io/ | `docs/` sitesi (Nix tarayıcıda, WASM), NixOS içindeki nginx'ten |
+| https://212-16-94-232.sslip.io/ | NixOS tanıtım sayfası (`docs/index.html`, sunumdan). Canlı bölümler: `/config/*.nix` (gerçek config), `/durum.json` (generation'lar, /nix/store; NixOS'taki `nixos-durum` servisi 5 dk'da bir yazar) |
+| https://212-16-94-232.sslip.io/deneme.html | Nix tarayıcıda (WASM demosu) |
 | https://212-16-94-232.sslip.io/terminal/ | Gerçek NixOS'un web terminali (ttyd, parolalı) |
 | http://212.16.94.232/ | Yukarıdaki HTTPS adrese yönlendirir |
 

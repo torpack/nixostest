@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Nix Tarayıcıda</title>
+  <script src="./coi-serviceworker.min.js"></script>
+  <link rel="stylesheet" href="./vendor/xterm.css">
+  <style>
+    :root {
+      --bg: #0f1420;
+      --panel: #171e2e;
+      --text: #e6e9ef;
+      --muted: #9aa3b5;
+      --accent: #7ebae4;
+      --accent-2: #5277c3;
+      --warn: #f0c674;
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        --bg: #f4f6fa;
+        --panel: #ffffff;
+        --text: #1b2333;
+        --muted: #5b6577;
+        --accent: #3a6fc4;
+        --accent-2: #5277c3;
+        --warn: #9a6700;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0f1420; --panel: #171e2e; --text: #e6e9ef; --muted: #9aa3b5;
+      --accent: #7ebae4; --accent-2: #5277c3; --warn: #f0c674;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+    }
+    header svg { flex: none; }
+    header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+    header p { margin: 0; color: var(--muted); font-size: 13px; }
+    #status {
+      margin: 0 16px 12px;
+      padding: 14px 16px;
+      background: var(--panel);
+      border-radius: 12px;
+    }
+    #status .label { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+    #status .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+    .bar { height: 6px; background: color-mix(in srgb, var(--muted) 25%, transparent); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width .2s; }
+    #status.error { color: var(--warn); }
+    #term-wrap {
+      flex: 1;
+      min-height: 0;
+      margin: 0 8px 8px;
+      background: #000;
+      border-radius: 10px;
+      padding: 6px;
+      display: none;
+    }
+    #terminal { width: 100%; height: 100%; }
+    #keys { display: none; gap: 6px; padding: 0 8px 8px; flex-wrap: wrap; }
+    #keys button {
+      flex: 1 1 auto;
+      min-width: 52px;
+      padding: 9px 6px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--panel);
+      color: var(--text);
+      font: 600 13px ui-monospace, Menlo, monospace;
+    }
+    #main { flex: 1; min-height: 0; display: flex; gap: 8px; margin: 0 8px 8px; }
+    #main #term-wrap { margin: 0; flex: 1; min-width: 0; }
+    #samples {
+      width: 320px; flex: none; overflow-y: auto;
+      background: var(--panel); border-radius: 10px; padding: 12px;
+    }
+    #samples h2 { font-size: 15px; margin: 0 0 4px; }
+    #samples > p { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
+    .sample { border-top: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); padding: 10px 0; }
+    .sample code {
+      display: block; font: 12.5px/1.4 ui-monospace, Menlo, Consolas, monospace;
+      background: color-mix(in srgb, var(--bg) 70%, transparent); color: var(--accent);
+      padding: 6px 8px; border-radius: 6px; word-break: break-all;
+    }
+    .sample p { margin: 6px 0; font-size: 13px; color: var(--muted); }
+    .sample button {
+      border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer;
+      background: var(--accent-2); color: #fff; font: 600 12px -apple-system, sans-serif;
+    }
+    .sample button:disabled { opacity: .45; cursor: default; }
+    @media (max-width: 760px) {
+      #main { flex-direction: column; }
+      #main #term-wrap { min-height: 55vh; }
+      #samples { width: auto; max-height: 40vh; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true">
+      <g fill="none" stroke-width="11" stroke-linecap="round">
+        <path d="M30 18 L62 74" stroke="#7ebae4"/>
+        <path d="M70 18 L38 74" stroke="#5277c3"/>
+        <path d="M16 50 L84 50" stroke="#7ebae4"/>
+      </g>
+    </svg>
+    <div>
+      <h1>Nix tarayıcıda</h1>
+      <p>WebAssembly üzerinde çalışan bir Linux, içinde Nix paket yöneticisiyle</p>
+    </div>
+    <a href="./" style="margin-left:auto;color:var(--accent);font-size:14px;text-decoration:none">← NixOS tanıtımı</a>
+  </header>
+
+  <div id="status">
+    <div class="label"><span id="msg">Hazırlanıyor…</span><span id="pct"></span></div>
+    <div class="bar"><div id="fill"></div></div>
+    <div class="hint" id="hint">İlk açılışta yaklaşık 80-90 MB indirilir. Sistem açıldıktan sonra komutlar birkaç saniyede yanıt verir.</div>
+  </div>
+
+  <div id="main">
+    <div id="term-wrap"><div id="terminal"></div></div>
+    <aside id="samples">
+      <h2>Hazır örnekler</h2>
+      <p>"Çalıştır" komutu terminale yazar ve Enter'a basar. Sistem açıldıktan sonra kullanın.</p>
+      <div id="sample-list"></div>
+    </aside>
+  </div>
+  <div id="keys">
+    <button data-k="tab">Tab</button>
+    <button data-k="ctrlc">Ctrl+C</button>
+    <button data-k="up">↑</button>
+    <button data-k="down">↓</button>
+    <button data-k="clear">clear</button>
+  </div>
+
+  <script src="./vendor/xterm.js"></script>
+  <script src="./vendor/xterm-addon-fit.js"></script>
+  <script src="./vendor/xterm-pty.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const setMsg = (text, pct) => {
+      $("msg").textContent = text;
+      $("pct").textContent = pct == null ? "" : pct + "%";
+      if (pct != null) $("fill").style.width = pct + "%";
+    };
+    const fail = (text) => {
+      $("status").classList.add("error");
+      setMsg(text, null);
+      $("hint").textContent = "Sayfayı yenileyip tekrar deneyin. Sorun sürerse güncel bir Safari, Chrome ya da Firefox kullanın.";
+    };
+
+    const SAMPLES = [
+      ["nix --version", "Kurulu Nix sürümünü gösterir."],
+      ["nix eval --expr '1 + 2'", "Nix dilinde basit bir hesap yapar. Nix aslında bir programlama dilidir."],
+      ["nix eval --expr 'builtins.map (x: x * x) [ 1 2 3 ]'", "Listedeki her sayının karesini alır (fonksiyon + liste örneği)."],
+      ["nix eval --expr '{ ad = \"Nix\"; yil = 2003; }.ad'", "Bir kayıt (attribute set) oluşturup içinden alan okur."],
+      ["nix eval --impure --expr 'builtins.currentSystem'", "Nix'in hangi işlemci/sistem için çalıştığını söyler."],
+      ["cat demo.nix", "Örnek paket tarifini (derivation) gösterir."],
+      ["nix-build demo.nix && cat result", "Tarifi derler: sonuç /nix/store içine yazılır, 'result' ona kısayoldur."],
+      ["ls /nix/store", "Nix'in tüm paketleri tuttuğu mağazayı listeler. Her paketin adında benzersiz bir hash var."],
+      ["nix path-info --all", "Nix veritabanında kayıtlı tüm paketleri listeler."],
+      ["nix path-info -rsh $(readlink -f $(which hello))", "hello paketinin ve bağımlılıklarının boyutunu gösterir."],
+      ["hello", "GNU hello programı: Nix ile kurulmuş basit bir paket."],
+      ["figlet NixOS", "Yazıyı büyük harflerle çizer (figlet paketi)."],
+      ["python3 --version", "Python henüz kurulu değil, bu yüzden 'command not found' hatası verir."],
+      ["nix-env -i $(cat /etc/nix-python)", "Python'u Nix ile kurar. İnternet gerekmez, paket zaten /nix/store içinde hazır."],
+      ["python3 -c 'print(2 ** 100)'", "Kurulumdan sonra Python çalışır: 2 üzeri 100'ü hesaplar."],
+      ["python3 -c 'import sys; print(sys.version)'", "Kurulan Python'un sürümünü gösterir."],
+      ["nix-env -q", "Nix ile kullanıcı profiline kurulmuş paketleri listeler."],
+      ["nix-env -e python3-minimal", "Python'u kaldırır. Nix'te kurma ve kaldırma tek komuttur."],
+      ["uname -a", "Tarayıcıda çalışan Linux çekirdeğinin bilgisini gösterir."],
+    ];
+    let sendToTerm = null;
+    const list = $("sample-list");
+    for (const [cmd, desc] of SAMPLES) {
+      const el = document.createElement("div");
+      el.className = "sample";
+      const code = document.createElement("code"); code.textContent = cmd;
+      const p = document.createElement("p"); p.textContent = desc;
+      const b = document.createElement("button"); b.textContent = "Çalıştır"; b.disabled = true;
+      b.addEventListener("click", () => sendToTerm && sendToTerm(cmd + "\r"));
+      el.append(code, p, b);
+      list.append(el);
+    }
+
+    async function fetchPart(name, size, onBytes) {
+      let lastErr;
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        try {
+          const resp = await fetch("./image/" + name + "?v=3", { cache: "no-store" });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          const buf = new Uint8Array(await resp.arrayBuffer());
+          if (size && buf.length !== size) throw new Error("eksik dosya");
+          onBytes(buf.length);
+          return buf;
+        } catch (e) {
+          lastErr = e;
+          setMsg("Bağlantı sorunu, tekrar deneniyor (" + attempt + "/5)…", null);
+          await new Promise((r) => setTimeout(r, 1000 * attempt));
+        }
+      }
+      throw new Error("indirilemedi: " + name + " (" + lastErr.message + ")");
+    }
+
+    async function downloadImage() {
+      const manifest = await (await fetch("./image/manifest.json?v=3", { cache: "no-store" })).json();
+      const parts = [];
+      let done = 0;
+      for (let i = 0; i < manifest.files.length; i++) {
+        parts.push(await fetchPart(manifest.files[i], manifest.sizes && manifest.sizes[i], (n) => {
+          done += n;
+          setMsg("Sistem indiriliyor…", Math.min(99, Math.floor(done * 100 / manifest.compressedSize)));
+        }));
+      }
+      setMsg("Açılıyor…", 100);
+      const gz = new Blob(parts);
+      // new Response(stream).blob() buyuk akislarda "Failed to fetch" ile dusuyor;
+      // akisi parca parca okuyup Blob'u kendimiz kuruyoruz.
+      const reader = gz.stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+      const chunks = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      return URL.createObjectURL(new Blob(chunks, { type: "application/wasm" }));
+    }
+
+    function startTerminal(imageUrl) {
+      $("term-wrap").style.display = "block";
+      $("keys").style.display = "flex";
+      const xterm = new Terminal({
+        fontSize: window.innerWidth < 500 ? 12 : 14,
+        fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+        theme: { background: "#000000" },
+        cursorBlink: true,
+      });
+      const fit = new FitAddon.FitAddon();
+      xterm.loadAddon(fit);
+      xterm.open($("terminal"));
+      fit.fit();
+      window.addEventListener("resize", () => fit.fit());
+
+      const { master, slave } = openpty();
+      const termios = slave.ioctl("TCGETS");
+      termios.iflag &= ~(ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+      termios.oflag &= ~(OPOST);
+      termios.lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+      slave.ioctl("TCSETS", new Termios(termios.iflag, termios.oflag, termios.cflag, termios.lflag, termios.cc));
+      xterm.loadAddon(master);
+
+      const worker = new Worker("./worker.js?v=3");
+      worker.postMessage({ type: "init", imagename: imageUrl });
+      new TtyServer(slave).start(worker);
+
+      sendToTerm = (text) => { master.ldisc.writeFromLower(Array.from(new TextEncoder().encode(text))); xterm.focus(); };
+      document.querySelectorAll(".sample button").forEach((b) => (b.disabled = false));
+      const keys = { tab: "\t", ctrlc: "\x03", up: "\x1b[A", down: "\x1b[B", clear: "clear\r" };
+      document.querySelectorAll("#keys button").forEach((b) =>
+        b.addEventListener("click", () => { master.ldisc.writeFromLower(Array.from(new TextEncoder().encode(keys[b.dataset.k]))); xterm.focus(); }));
+
+      setMsg("Linux açılıyor, bu 1-2 dakika sürebilir…", null);
+      $("fill").style.width = "100%";
+      $("hint").textContent = "Komut satırı göründüğünde yazmaya başlayabilirsiniz. Telefonda klavyeyi açmak için siyah alana dokunun.";
+      xterm.onData(() => { $("status").style.display = "none"; fit.fit(); });
+    }
+
+    (async () => {
+      if (!window.crossOriginIsolated) {
+        setMsg("Sayfa hazırlanıyor…", null);
+        // coi-serviceworker reloads the page once it is active.
+        setTimeout(() => {
+          if (!window.crossOriginIsolated) fail("Tarayıcınız gerekli güvenlik ayarını (SharedArrayBuffer) açamadı.");
+        }, 8000);
+        return;
+      }
+      if (typeof DecompressionStream === "undefined") {
+        fail("Tarayıcınız çok eski (DecompressionStream desteği yok).");
+        return;
+      }
+      try {
+        startTerminal(await downloadImage());
+      } catch (e) {
+        console.error(e);
+        fail("Bir hata oluştu: " + e.message);
+      }
+    })();
+  </script>
+</body>
+</html>

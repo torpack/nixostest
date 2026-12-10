@@ -60,19 +60,50 @@ systemctl daemon-reload
 systemctl enable nixos-web.service
 systemctl restart nixos-web.service
 
-log "3/5 NixOS yapilandirmasi: nginx + Let's Encrypt (/etc/nixos/site.nix)"
-cx sh -c 'cat > /etc/nixos/site.nix' <<EOF
-# Ubuntu sunucusundaki site.sh tarafindan yazildi.
-{ ... }:
+log "3/5 NixOS yapilandirmasi: nginx + Let's Encrypt + durum servisi (/etc/nixos/site.nix)"
+sed -e "s/@DOMAIN@/${DOMAIN}/g" -e "s/@BRIDGE_IP@/${BRIDGE_IP}/g" <<'EOF' | cx sh -c 'cat > /etc/nixos/site.nix'
+# NixOS tanitim sitesi: nginx + HTTPS + web terminali + canli durum servisi.
+# Ubuntu sunucusundaki server/site.sh tarafindan yazildi.
+{ pkgs, lib, ... }:
 let
+  domain = "@DOMAIN@";
+
   # WebAssembly + SharedArrayBuffer icin cross-origin isolation basliklari
   coi = ''
     add_header Cross-Origin-Opener-Policy same-origin always;
     add_header Cross-Origin-Embedder-Policy require-corp always;
     add_header Cross-Origin-Resource-Policy same-origin always;
   '';
+
+  # Sitedeki canli bolumler icin sistem durumunu /srv/site/durum.json'a yazar
+  durum = pkgs.writeShellScript "nixos-durum" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.jq pkgs.nix ]}
+    gens=$(nix-env --list-generations -p /nix/var/nix/profiles/system \
+      | awk '{ printf "{\"no\":%s,\"tarih\":\"%s %s\",\"aktif\":%s}\n", $1, $2, substr($3, 1, 5), ($4 == "(current)") ? "true" : "false" }' \
+      | jq -s .)
+    ornekler=$(ls /nix/store \
+      | grep -E -- '^[a-z0-9]{32}-(nginx|bash|python3|systemd|openssl|nix|coreutils|glibc|curl|git)-[0-9]' \
+      | grep -v -E -- '\.(drv|patch|sh|tar\.gz)$|-(man|doc|dev|lib|bin|info|debug)$' \
+      | sort -t- -k2,2 -u | head -n 8 | jq -R . | jq -s .)
+    jq -n \
+      --arg surum "$(/run/current-system/sw/bin/nixos-version)" \
+      --arg sistem "$(readlink -f /run/current-system)" \
+      --arg boyut "$(du -sh /nix/store | cut -f1)B" \
+      --argjson yol "$(ls /nix/store | wc -l)" \
+      --argjson gens "$gens" \
+      --argjson ornekler "$ornekler" \
+      --arg zaman "$(date '+%d.%m.%Y %H:%M')" \
+      '{surum: $surum, sistem: $sistem, generations: $gens,
+        store: {yol_sayisi: $yol, boyut: $boyut, ornekler: $ornekler},
+        guncellendi: $zaman}' > /srv/site/durum.json.tmp
+    mv /srv/site/durum.json.tmp /srv/site/durum.json
+  '';
 in
 {
+  # Saat dilimi: durum.json'daki zamanlar Turkiye saatiyle yazilsin
+  time.timeZone = "Europe/Istanbul";
+
   security.acme.acceptTerms = true;
 
   services.nginx = {
@@ -81,14 +112,27 @@ in
     recommendedTlsSettings = true;
     recommendedGzipSettings = true;
 
-    virtualHosts."${DOMAIN}" = {
+    virtualHosts.${domain} = {
       enableACME = true;
       forceSSL = true;
       root = "/srv/site";
       locations."/".extraConfig = coi;
+
+      # Sitedeki "Bu sunucunun config'i" bolumu bu dosyalari okur
+      locations."~ ^/config/([a-z0-9-]+\.nix)$" = {
+        alias = "/etc/nixos/$1";
+        extraConfig = ''
+          default_type text/plain;
+          charset utf-8;
+          add_header Cache-Control no-store;
+        '';
+      };
+      locations."= /durum.json".extraConfig = "add_header Cache-Control no-store;";
+
+      # Gercek NixOS web terminali (Ubuntu'daki ttyd)
       locations."= /terminal".return = "301 /terminal/";
       locations."/terminal/" = {
-        proxyPass = "http://${BRIDGE_IP}:7681";
+        proxyPass = "http://@BRIDGE_IP@:7681";
         proxyWebsockets = true;
       };
     };
@@ -96,8 +140,19 @@ in
     # IP ile gelenleri alan adina yonlendir
     virtualHosts."ip-yonlendirme" = {
       default = true;
-      locations."/".return = "301 https://${DOMAIN}\$request_uri";
+      locations."/".return = "301 https://${domain}$request_uri";
     };
+  };
+
+  systemd.services.nixos-durum = {
+    description = "Site icin NixOS durum bilgisi (durum.json)";
+    serviceConfig.Type = "oneshot";
+    serviceConfig.ExecStart = durum;
+    wantedBy = [ "multi-user.target" ];
+  };
+  systemd.timers.nixos-durum = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "1min"; OnUnitActiveSec = "5min"; };
   };
 
   networking.firewall.allowedTCPPorts = [ 80 443 ];

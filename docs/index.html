@@ -2,302 +2,707 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Nix Tarayıcıda</title>
-  <script src="./coi-serviceworker.min.js"></script>
-  <link rel="stylesheet" href="./vendor/xterm.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NixOS: Bütün sistemini tek bir dosyaya yazdığın Linux</title>
+  <meta name="description" content="NixOS tanıtımı: deklaratif yapılandırma, /nix/store, generations, Flakes. Bu sayfa gerçek bir NixOS sunucusundan yayınlanıyor.">
   <style>
     :root {
-      --bg: #0f1420;
-      --panel: #171e2e;
-      --text: #e6e9ef;
-      --muted: #9aa3b5;
-      --accent: #7ebae4;
-      --accent-2: #5277c3;
-      --warn: #f0c674;
-    }
-    @media (prefers-color-scheme: light) {
-      :root:not([data-theme="dark"]) {
-        --bg: #f4f6fa;
-        --panel: #ffffff;
-        --text: #1b2333;
-        --muted: #5b6577;
-        --accent: #3a6fc4;
-        --accent-2: #5277c3;
-        --warn: #9a6700;
-      }
-    }
-    :root[data-theme="dark"] {
-      --bg: #0f1420; --panel: #171e2e; --text: #e6e9ef; --muted: #9aa3b5;
-      --accent: #7ebae4; --accent-2: #5277c3; --warn: #f0c674;
+      --navy: #14234b;
+      --navy-2: #1d3166;
+      --bg: #edf4fc;
+      --card: #ffffff;
+      --line: #d6e2f3;
+      --text: #1b2540;
+      --muted: #55617a;
+      --blue: #5078c4;
+      --purple: #8e7cc3;
+      --green: #06d6a0;
+      --orange: #f4a261;
+      --red: #ff6b6b;
+      --yellow: #ffd166;
+      --code-bg: #1e1f2e;
+      --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; }
+    html { scroll-behavior: smooth; }
     body {
+      margin: 0;
       background: var(--bg);
       color: var(--text);
-      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      display: flex;
-      flex-direction: column;
-      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+      font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     }
-    header {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 12px 16px;
+    a { color: var(--blue); }
+    code, pre { font-family: var(--mono); }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Gezinme */
+    nav {
+      position: sticky; top: 0; z-index: 10;
+      background: rgba(20, 35, 75, .96);
+      backdrop-filter: blur(6px);
     }
-    header svg { flex: none; }
-    header h1 { font-size: 17px; margin: 0; font-weight: 650; }
-    header p { margin: 0; color: var(--muted); font-size: 13px; }
-    #status {
-      margin: 0 16px 12px;
-      padding: 14px 16px;
-      background: var(--panel);
-      border-radius: 12px;
+    nav .wrap { display: flex; align-items: center; gap: 18px; height: 56px; overflow-x: auto; }
+    nav .brand { display: flex; align-items: center; gap: 8px; color: #fff; font-weight: 700; text-decoration: none; flex: none; }
+    nav .links { display: flex; gap: 16px; margin-left: auto; }
+    nav .links a { color: #b9c8e8; text-decoration: none; font-size: 15px; white-space: nowrap; }
+    nav .links a:hover { color: #fff; }
+
+    /* Kapak */
+    .hero { background: var(--navy); color: #fff; position: relative; overflow: hidden; }
+    .hero .flake { position: absolute; right: -60px; top: -60px; width: 420px; opacity: .12; }
+    .hero .wrap { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; padding-top: 80px; padding-bottom: 80px; position: relative; }
+    .hero h1 { font-size: clamp(56px, 9vw, 104px); line-height: 1; margin: 0 0 18px; letter-spacing: -2px; }
+    .hero .tag { font-size: clamp(20px, 2.6vw, 28px); color: #8fc0ea; margin: 0 0 28px; }
+    .hero .by { color: #b9c8e8; font-size: 15px; margin-top: 30px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 12px 20px; border-radius: 999px; font-weight: 650; font-size: 16px;
+      text-decoration: none; border: 0; cursor: pointer;
     }
-    #status .label { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
-    #status .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
-    .bar { height: 6px; background: color-mix(in srgb, var(--muted) 25%, transparent); border-radius: 3px; margin-top: 10px; overflow: hidden; }
-    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width .2s; }
-    #status.error { color: var(--warn); }
-    #term-wrap {
-      flex: 1;
-      min-height: 0;
-      margin: 0 8px 8px;
-      background: #000;
-      border-radius: 10px;
-      padding: 6px;
-      display: none;
+    .btn.primary { background: var(--green); color: #08241c; }
+    .btn.ghost { background: rgba(255,255,255,.1); color: #fff; }
+    .btn.ghost:hover { background: rgba(255,255,255,.18); }
+
+    /* Terminal görünümü */
+    .term { background: var(--code-bg); border-radius: 16px; padding: 18px 22px 22px; color: #e8e8f0; font-family: var(--mono); font-size: 15px; line-height: 1.7; box-shadow: 0 20px 50px rgba(0,0,0,.25); overflow-x: auto; }
+    .term .dots { display: flex; gap: 8px; margin-bottom: 12px; }
+    .term .dots i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+    .term .dots i:nth-child(1) { background: #ff5f57; }
+    .term .dots i:nth-child(2) { background: #febc2e; }
+    .term .dots i:nth-child(3) { background: #28c840; }
+    .term .p { color: var(--green); }
+    .term .dim { color: #9aa0c0; }
+    .term .ok { color: var(--yellow); }
+    .term pre { margin: 0; font: inherit; white-space: pre; }
+
+    /* Bölümler */
+    section { padding: 80px 0; scroll-margin-top: 40px; }
+    section.alt { background: #f7faff; }
+    h2 { font-size: clamp(32px, 4.4vw, 46px); line-height: 1.15; color: var(--navy); margin: 0 0 14px; letter-spacing: -.5px; }
+    .lead { font-size: 19px; color: var(--muted); max-width: 760px; margin: 0 0 36px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .live {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 13px; font-weight: 700; color: #0b7a5c; background: #d9f7ee;
+      padding: 3px 10px; border-radius: 999px; vertical-align: middle;
     }
-    #terminal { width: 100%; height: 100%; }
-    #keys { display: none; gap: 6px; padding: 0 8px 8px; flex-wrap: wrap; }
-    #keys button {
-      flex: 1 1 auto;
-      min-width: 52px;
-      padding: 9px 6px;
-      border: 0;
-      border-radius: 8px;
-      background: var(--panel);
-      color: var(--text);
-      font: 600 13px ui-monospace, Menlo, monospace;
+    .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    .offline { color: var(--muted); font-size: 15px; font-style: italic; }
+
+    /* NixOS nedir */
+    .what { display: grid; grid-template-columns: 1.2fr 1fr; gap: 36px; align-items: start; }
+    .what p { margin: 0 0 16px; font-size: 18px; }
+    .what ul { padding-left: 22px; color: var(--muted); }
+    .what li { margin-bottom: 8px; }
+    .stats { display: grid; gap: 16px; }
+    .stat { padding: 20px 24px; }
+    .stat b { display: block; font-size: 44px; line-height: 1.1; }
+    .stat span { color: var(--muted); }
+
+    /* Tarihçe */
+    .timeline { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+    .timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 34px; height: 4px; background: #a9bde0; border-radius: 2px; }
+    .event { position: relative; text-align: center; }
+    .event .year {
+      width: 72px; height: 72px; border-radius: 50%; margin: 0 auto 14px;
+      display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 19px;
+      border: 5px solid var(--bg); position: relative;
     }
-    #main { flex: 1; min-height: 0; display: flex; gap: 8px; margin: 0 8px 8px; }
-    #main #term-wrap { margin: 0; flex: 1; min-width: 0; }
-    #samples {
-      width: 320px; flex: none; overflow-y: auto;
-      background: var(--panel); border-radius: 10px; padding: 12px;
+    .event .card { text-align: left; padding: 16px; font-size: 15px; }
+    .event h3 { font-size: 17px; margin: 0 0 6px; color: var(--navy); }
+    .event p { margin: 0; color: var(--muted); }
+    .note { color: var(--blue); font-style: italic; margin-top: 28px; }
+
+    /* Klasik vs NixOS */
+    .vs { display: grid; grid-template-columns: 1fr auto 1.5fr; gap: 20px; align-items: center; }
+    .vs .badge { display: inline-block; padding: 6px 16px; border-radius: 999px; color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 16px; }
+    .vs h3 { margin: 0 0 12px; font-size: 24px; color: var(--navy); }
+    .vs .circle { width: 70px; height: 70px; border-radius: 50%; background: var(--yellow); display: grid; place-items: center; font-weight: 800; font-size: 22px; color: var(--navy); }
+    .vs p { color: var(--muted); margin: 16px 0 0; }
+    .nix-k { color: #7fb0ff; } .nix-s { color: #5fe0b5; } .nix-c { color: #8c8fb0; } .nix-b { color: var(--yellow); } .nix-n { color: #f4a261; }
+
+    /* Config görüntüleyici */
+    .viewer { display: grid; grid-template-columns: 1.55fr 1fr; gap: 22px; align-items: start; }
+    .viewer > div { min-width: 0; }
+    #cfg-opts { max-height: 430px; overflow-y: auto; padding-right: 6px; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 0; }
+    .tabs button {
+      font: 600 14px var(--mono); padding: 10px 16px; border-radius: 12px 12px 0 0;
+      border: 0; background: #2a2c40; color: #b9bdd8; cursor: pointer;
     }
-    #samples h2 { font-size: 15px; margin: 0 0 4px; }
-    #samples > p { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
-    .sample { border-top: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); padding: 10px 0; }
-    .sample code {
-      display: block; font: 12.5px/1.4 ui-monospace, Menlo, Consolas, monospace;
-      background: color-mix(in srgb, var(--bg) 70%, transparent); color: var(--accent);
-      padding: 6px 8px; border-radius: 6px; word-break: break-all;
+    .tabs button[aria-selected="true"] { background: var(--code-bg); color: #fff; }
+    .code { font-family: var(--mono); background: var(--code-bg); color: #e8e8f0; border-radius: 0 16px 16px 16px; padding: 18px 0; font-size: 14.5px; line-height: 1.65; overflow: auto; max-height: 620px; }
+    .code table { border-collapse: collapse; width: 100%; }
+    .code td { padding: 0 18px 0 0; vertical-align: top; white-space: pre; }
+    .code td.ln { color: #5d6080; text-align: right; padding: 0 14px 0 18px; user-select: none; width: 1%; }
+    .code tr.hl { background: rgba(80, 120, 196, .22); }
+    .code .path { color: #9aa0c0; font-size: 13px; padding: 0 18px 12px; }
+    .explain h3 { margin: 0 0 4px; font-size: 20px; color: var(--navy); }
+    .explain .sub { color: var(--muted); font-size: 15px; margin: 0 0 14px; }
+    .opt { border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; transition: border-color .15s, transform .15s; }
+    .opt:hover { border-color: var(--blue); transform: translateX(2px); }
+    .opt code { font-size: 13.5px; color: var(--blue); font-weight: 700; }
+    .opt p { margin: 4px 0 0; font-size: 15px; color: var(--muted); }
+    .how { margin-top: 18px; padding: 16px 18px; background: #e7f0fd; border-radius: 12px; font-size: 15px; }
+
+    /* /nix/store */
+    .store { display: grid; grid-template-columns: 1fr 1.2fr; gap: 32px; align-items: start; }
+    .feat { display: flex; gap: 18px; margin-bottom: 26px; }
+    .feat .ic { flex: none; width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; }
+    .feat h3 { margin: 0 0 4px; font-size: 20px; color: var(--navy); }
+    .feat p { margin: 0; color: var(--muted); font-size: 16px; }
+    .tree { font-family: var(--mono); font-size: 14.5px; }
+    .tree .root { font-size: 20px; font-weight: 700; color: var(--navy); margin-bottom: 12px; }
+    .tree .item { display: flex; align-items: center; gap: 10px; background: #eef3fc; border: 1px solid #b9cdea; border-radius: 10px; padding: 9px 12px; margin: 0 0 8px 22px; overflow: hidden; }
+    .tree .item .h { color: #8a93ab; }
+    .tree .item b { color: var(--navy); white-space: nowrap; }
+    .tree .meta { margin: 14px 0 0 22px; color: var(--muted); font-family: inherit; font-size: 15px; }
+
+    /* Generations */
+    .gens { display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin: 30px 0; }
+    .gen { text-align: center; min-width: 120px; }
+    .gen .dot { width: 96px; height: 96px; border-radius: 50%; margin: 0 auto 10px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 20px; background: var(--blue); border: 5px solid #fff; box-shadow: 0 4px 14px rgba(20,35,75,.12); }
+    .gen.cur .dot { background: var(--green); color: #08241c; }
+    .gen small { display: block; color: var(--muted); font-size: 13px; }
+    .gen b { font-size: 14px; color: var(--navy); }
+    .gens .bar { flex: 1; min-width: 30px; height: 4px; background: #a9bde0; margin-bottom: 40px; }
+    .rollback { display: flex; gap: 18px; align-items: center; }
+    .rollback .ic { flex: none; width: 64px; height: 64px; border-radius: 50%; background: var(--green); display: grid; place-items: center; }
+    .rollback code { font-size: 19px; font-weight: 700; color: var(--navy); }
+
+    /* Flakes, Home Manager */
+    .adv .ic { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 18px; }
+    .adv h3 { font-size: 24px; margin: 0 0 10px; color: var(--navy); }
+    .adv p { color: var(--muted); margin: 0 0 14px; }
+    .adv em { font-size: 15px; }
+
+    /* Artılar eksiler */
+    .pc h3 { display: flex; align-items: center; gap: 12px; font-size: 26px; color: var(--navy); margin: 0 0 18px; }
+    .pc h3 .ic { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; }
+    .pc .boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .pc .box { border-radius: 12px; padding: 18px; }
+    .pc .plus .box { background: #dcf5ec; border: 1px solid #a3dfc9; }
+    .pc .minus .box { background: #fde2e4; border: 1px solid #f2b0b4; }
+    .pc .box b { display: block; font-size: 18px; color: var(--navy); margin-bottom: 4px; }
+    .pc .box span { color: var(--muted); font-size: 15px; }
+
+    /* Mini test */
+    .quiz { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .q h3 { display: flex; gap: 14px; align-items: center; margin: 0 0 14px; font-size: 18px; color: var(--navy); }
+    .q .num { flex: none; width: 46px; height: 46px; border-radius: 50%; color: #fff; font-weight: 800; display: grid; place-items: center; }
+    .q button {
+      display: block; width: 100%; text-align: left; font: inherit; font-size: 16px;
+      background: #f3f7fd; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; margin-bottom: 8px; cursor: pointer; color: var(--text);
     }
-    .sample p { margin: 6px 0; font-size: 13px; color: var(--muted); }
-    .sample button {
-      border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer;
-      background: var(--accent-2); color: #fff; font: 600 12px -apple-system, sans-serif;
-    }
-    .sample button:disabled { opacity: .45; cursor: default; }
-    @media (max-width: 760px) {
-      #main { flex-direction: column; }
-      #main #term-wrap { min-height: 55vh; }
-      #samples { width: auto; max-height: 40vh; }
+    .q button:hover:not(:disabled) { border-color: var(--blue); }
+    .q button.right { background: #d4f5e9; border-color: var(--green); font-weight: 700; }
+    .q button.wrong { background: #fde2e4; border-color: var(--red); }
+    .q button:disabled { cursor: default; }
+    .score { margin-top: 24px; font-size: 20px; font-weight: 700; color: var(--navy); }
+
+    /* Dene */
+    .try { background: var(--navy); color: #fff; }
+    .try h2 { color: #fff; }
+    .try .lead { color: #b9c8e8; }
+    .try .card { background: var(--navy-2); border-color: #2d4580; color: #fff; }
+    .try .card h3 { margin: 0 0 8px; font-size: 22px; }
+    .try .card p { color: #b9c8e8; margin: 0 0 18px; }
+    .try .cmds { font-family: var(--mono); font-size: 14px; background: #0f1a3a; padding: 14px; border-radius: 10px; margin: 0 0 18px; color: #cfe0ff; white-space: pre-wrap; }
+    footer { background: #0e1938; color: #8394bd; font-size: 14px; padding: 26px 0; }
+
+    @media (max-width: 900px) {
+      .hero .wrap, .what, .vs, .viewer, .store, .grid2, .grid3 { grid-template-columns: 1fr; }
+      .timeline { grid-template-columns: 1fr 1fr; }
+      .timeline::before { display: none; }
+      .vs .circle { margin: 0 auto; }
+      nav .links { display: none; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true">
-      <g fill="none" stroke-width="11" stroke-linecap="round">
-        <path d="M30 18 L62 74" stroke="#7ebae4"/>
-        <path d="M70 18 L38 74" stroke="#5277c3"/>
-        <path d="M16 50 L84 50" stroke="#7ebae4"/>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="flake" viewBox="-50 -50 100 100">
+      <g stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none">
+        <g id="arm"><path d="M0 0 V-44"/><path d="M0 -26 L-12 -38"/><path d="M0 -26 L12 -38"/></g>
+        <use href="#arm" transform="rotate(60)"/><use href="#arm" transform="rotate(120)"/>
+        <use href="#arm" transform="rotate(180)"/><use href="#arm" transform="rotate(240)"/><use href="#arm" transform="rotate(300)"/>
       </g>
-    </svg>
-    <div>
-      <h1>Nix tarayıcıda</h1>
-      <p>WebAssembly üzerinde çalışan bir Linux, içinde Nix paket yöneticisiyle</p>
+    </symbol>
+  </defs>
+</svg>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><svg width="24" height="24" style="color:#8fc0ea"><use href="#flake"/></svg> NixOS</a>
+    <div class="links">
+      <a href="#nedir">Nedir?</a>
+      <a href="#tarihce">Tarihçe</a>
+      <a href="#fark">Fark</a>
+      <a href="#config">Bu sunucunun config'i</a>
+      <a href="#store">/nix/store</a>
+      <a href="#generations">Generations</a>
+      <a href="#test">Mini test</a>
+      <a href="#dene">Dene</a>
     </div>
-  </header>
-
-  <div id="status">
-    <div class="label"><span id="msg">Hazırlanıyor…</span><span id="pct"></span></div>
-    <div class="bar"><div id="fill"></div></div>
-    <div class="hint" id="hint">İlk açılışta yaklaşık 80-90 MB indirilir. Sistem açıldıktan sonra komutlar birkaç saniyede yanıt verir.</div>
   </div>
+</nav>
 
-  <div id="main">
-    <div id="term-wrap"><div id="terminal"></div></div>
-    <aside id="samples">
-      <h2>Hazır örnekler</h2>
-      <p>"Çalıştır" komutu terminale yazar ve Enter'a basar. Sistem açıldıktan sonra kullanın.</p>
-      <div id="sample-list"></div>
-    </aside>
+<!-- 1. Kapak -->
+<header class="hero">
+  <svg class="flake" style="color:#5f8fd8"><use href="#flake"/></svg>
+  <div class="wrap">
+    <div>
+      <h1>NixOS</h1>
+      <p class="tag">Bütün sistemini tek bir dosyaya yazdığın Linux</p>
+      <div class="btns">
+        <a class="btn primary" href="#config">Bu sunucunun config'ini gör</a>
+        <a class="btn ghost" href="https://212-16-94-232.sslip.io/terminal/">Gerçek NixOS terminali ↗</a>
+      </div>
+      <p class="by">Hazırlayan: Toprak Öz · Bu sayfa gerçek bir NixOS'tan yayınlanıyor <span id="hero-live"></span></p>
+    </div>
+    <div class="term" aria-label="nixos-rebuild çıktısı">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <pre><span class="p">$</span> sudo nixos-rebuild switch
+<span class="dim">building the system...
+activating the configuration...</span>
+<span class="ok">done!</span>
+<span class="p">$</span> nixos-version
+<span id="hero-version" class="dim">…</span></pre>
+    </div>
   </div>
-  <div id="keys">
-    <button data-k="tab">Tab</button>
-    <button data-k="ctrlc">Ctrl+C</button>
-    <button data-k="up">↑</button>
-    <button data-k="down">↓</button>
-    <button data-k="clear">clear</button>
+</header>
+
+<!-- 2. NixOS nedir -->
+<section id="nedir">
+  <div class="wrap">
+    <h2>NixOS nedir?</h2>
+    <div class="what">
+      <div>
+        <p>NixOS, <b style="color:var(--blue)">Nix paket yöneticisi</b> üzerine kurulmuş, açık kaynaklı bir Linux dağıtımı. Diğer dağıtımlarda sistemi komut komut değiştirirsin; NixOS'ta ise bilgisayarın nasıl olması gerektiğini tek bir dosyada tarif edersin.</p>
+        <p>Bu dosyada kurulu programlar, açık servisler, kullanıcılar, ağ ayarları, hatta çekirdek (kernel) sürümü bile yazar. Sistem her seferinde bu tariften yeniden inşa edilir.</p>
+        <ul>
+          <li>Fonksiyonel programlama fikrinden doğdu: aynı girdi her zaman aynı sonucu verir</li>
+          <li>Sunucularda çok işe yarar: aynı yapılandırma onlarca makineye birebir uygulanabilir</li>
+          <li>MIT lisanslı; topluluk ve NixOS Foundation tarafından yürütülüyor</li>
+        </ul>
+      </div>
+      <div class="stats">
+        <div class="card stat"><b style="color:var(--blue)">120.000+</b><span>nixpkgs deposundaki paket sayısı</span></div>
+        <div class="card stat"><b style="color:var(--purple)">2003</b><span>Nix projesinin başladığı yıl</span></div>
+        <div class="card stat"><b style="color:var(--green)">2</b><span>yılda çıkan kararlı sürüm (Mayıs, Kasım)</span></div>
+      </div>
+    </div>
   </div>
+</section>
 
-  <script src="./vendor/xterm.js"></script>
-  <script src="./vendor/xterm-addon-fit.js"></script>
-  <script src="./vendor/xterm-pty.js"></script>
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const setMsg = (text, pct) => {
-      $("msg").textContent = text;
-      $("pct").textContent = pct == null ? "" : pct + "%";
-      if (pct != null) $("fill").style.width = pct + "%";
-    };
-    const fail = (text) => {
-      $("status").classList.add("error");
-      setMsg(text, null);
-      $("hint").textContent = "Sayfayı yenileyip tekrar deneyin. Sorun sürerse güncel bir Safari, Chrome ya da Firefox kullanın.";
-    };
+<!-- 3. Tarihçe -->
+<section id="tarihce" class="alt">
+  <div class="wrap">
+    <h2>Kısa tarihçe: bir tezden dağıtıma</h2>
+    <p class="lead">Nix akademik bir proje olarak başladı; bugün dünyanın en büyük paket depolarından birine sahip.</p>
+    <div class="timeline">
+      <div class="event"><div class="year" style="background:var(--blue)">2003</div><div class="card"><h3>Nix doğuyor</h3><p>Eelco Dolstra, Utrecht Üniversitesi'nde Nix'i bir araştırma projesi olarak başlatıyor.</p></div></div>
+      <div class="event"><div class="year" style="background:var(--purple)">2006</div><div class="card"><h3>İlk NixOS</h3><p>Dolstra doktora tezini tamamlıyor. Armijn Hemel yüksek lisans teziyle ilk NixOS prototipini yapıyor.</p></div></div>
+      <div class="event"><div class="year" style="background:var(--green)">2008</div><div class="card"><h3>Akademik sahne</h3><p>"NixOS: A Purely Functional Linux Distribution" makalesi ICFP konferansında sunuluyor.</p></div></div>
+      <div class="event"><div class="year" style="background:var(--orange)">2013</div><div class="card"><h3>İlk kararlı sürüm</h3><p>NixOS 13.10 "Aardvark" çıkıyor. Sürümlere hayvan adı verme geleneği başlıyor.</p></div></div>
+      <div class="event"><div class="year" style="background:var(--red)">2015</div><div class="card"><h3>NixOS Foundation</h3><p>Projeyi desteklemek için Hollanda'da kâr amacı gütmeyen bir vakıf kuruluyor.</p></div></div>
+      <div class="event"><div class="year" style="background:var(--blue)">2024</div><div class="card"><h3>Topluluk yönetimi</h3><p>Yönetim anayasası kabul ediliyor, ilk Steering Committee seçiliyor (~450 oy).</p></div></div>
+    </div>
+    <p class="note">2021'den beri her yıl Mayıs ve Kasım sonunda yeni bir kararlı sürüm yayınlanıyor.</p>
+  </div>
+</section>
 
-    const SAMPLES = [
-      ["nix --version", "Kurulu Nix sürümünü gösterir."],
-      ["nix eval --expr '1 + 2'", "Nix dilinde basit bir hesap yapar. Nix aslında bir programlama dilidir."],
-      ["nix eval --expr 'builtins.map (x: x * x) [ 1 2 3 ]'", "Listedeki her sayının karesini alır (fonksiyon + liste örneği)."],
-      ["nix eval --expr '{ ad = \"Nix\"; yil = 2003; }.ad'", "Bir kayıt (attribute set) oluşturup içinden alan okur."],
-      ["nix eval --impure --expr 'builtins.currentSystem'", "Nix'in hangi işlemci/sistem için çalıştığını söyler."],
-      ["cat demo.nix", "Örnek paket tarifini (derivation) gösterir."],
-      ["nix-build demo.nix && cat result", "Tarifi derler: sonuç /nix/store içine yazılır, 'result' ona kısayoldur."],
-      ["ls /nix/store", "Nix'in tüm paketleri tuttuğu mağazayı listeler. Her paketin adında benzersiz bir hash var."],
-      ["nix path-info --all", "Nix veritabanında kayıtlı tüm paketleri listeler."],
-      ["nix path-info -rsh $(readlink -f $(which hello))", "hello paketinin ve bağımlılıklarının boyutunu gösterir."],
-      ["hello", "GNU hello programı: Nix ile kurulmuş basit bir paket."],
-      ["figlet NixOS", "Yazıyı büyük harflerle çizer (figlet paketi)."],
-      ["python3 --version", "Python henüz kurulu değil, bu yüzden 'command not found' hatası verir."],
-      ["nix-env -i $(cat /etc/nix-python)", "Python'u Nix ile kurar. İnternet gerekmez, paket zaten /nix/store içinde hazır."],
-      ["python3 -c 'print(2 ** 100)'", "Kurulumdan sonra Python çalışır: 2 üzeri 100'ü hesaplar."],
-      ["python3 -c 'import sys; print(sys.version)'", "Kurulan Python'un sürümünü gösterir."],
-      ["nix-env -q", "Nix ile kullanıcı profiline kurulmuş paketleri listeler."],
-      ["nix-env -e python3-minimal", "Python'u kaldırır. Nix'te kurma ve kaldırma tek komuttur."],
-      ["uname -a", "Tarayıcıda çalışan Linux çekirdeğinin bilgisini gösterir."],
-    ];
-    let sendToTerm = null;
-    const list = $("sample-list");
-    for (const [cmd, desc] of SAMPLES) {
-      const el = document.createElement("div");
-      el.className = "sample";
-      const code = document.createElement("code"); code.textContent = cmd;
-      const p = document.createElement("p"); p.textContent = desc;
-      const b = document.createElement("button"); b.textContent = "Çalıştır"; b.disabled = true;
-      b.addEventListener("click", () => sendToTerm && sendToTerm(cmd + "\r"));
-      el.append(code, p, b);
-      list.append(el);
-    }
+<!-- 4. Klasik vs NixOS -->
+<section id="fark">
+  <div class="wrap">
+    <h2>Klasik Linux vs NixOS</h2>
+    <p class="lead">En önemli fark: klasik dağıtımlarda adım adım komut çalıştırırız, NixOS'ta ise sistemin son hâlini <code>/etc/nixos/configuration.nix</code> dosyasında tarif ederiz.</p>
+    <div class="vs">
+      <div class="card">
+        <h3>Klasik yöntem</h3>
+        <span class="badge" style="background:var(--red)">İmperatif: "şunu yap"</span>
+        <div class="term"><div class="dots"><i></i><i></i><i></i></div><pre><span class="p">$</span> apt install nginx
+<span class="p">$</span> nano /etc/nginx/..
+<span class="p">$</span> systemctl enable ..</pre></div>
+        <p>Ubuntu, Arch gibi dağıtımlarda her değişikliği komutla yaparsın. Aylar sonra neyi neden kurduğunu hatırlamazsın; iki bilgisayar asla birebir aynı olmaz.</p>
+      </div>
+      <div class="circle">VS</div>
+      <div class="card">
+        <h3>NixOS yöntemi: configuration.nix</h3>
+        <span class="badge" style="background:var(--green);color:#08241c">Deklaratif: "böyle olsun"</span>
+        <div class="term"><div class="dots"><i></i><i></i><i></i></div><pre>{ config, pkgs, ... }: {
+  <span class="nix-c"># bilgisayar adı ve saat dilimi</span>
+  <span class="nix-k">networking.hostName</span> = <span class="nix-s">"web-sunucu"</span>;
+  <span class="nix-k">time.timeZone</span> = <span class="nix-s">"Europe/Istanbul"</span>;
+  <span class="nix-c"># web sunucusu ve SSH açık olsun</span>
+  <span class="nix-k">services.nginx.enable</span> = <span class="nix-b">true</span>;
+  <span class="nix-k">services.openssh.enable</span> = <span class="nix-b">true</span>;
+  <span class="nix-c"># kurulu olacak programlar</span>
+  <span class="nix-k">environment.systemPackages</span> = with pkgs;
+    <span class="nix-s">[ git vscode firefox ]</span>;
+}</pre></div>
+        <p>Dosyayı kaydet, sonra <code style="color:var(--blue);font-weight:700">sudo nixos-rebuild switch</code>. NixOS tarife bakıp sistemi kendisi kurar.</p>
+      </div>
+    </div>
+  </div>
+</section>
 
-    async function fetchPart(name, size, onBytes) {
-      let lastErr;
-      for (let attempt = 1; attempt <= 5; attempt++) {
-        try {
-          const resp = await fetch("./image/" + name + "?v=3", { cache: "no-store" });
-          if (!resp.ok) throw new Error("HTTP " + resp.status);
-          const buf = new Uint8Array(await resp.arrayBuffer());
-          if (size && buf.length !== size) throw new Error("eksik dosya");
-          onBytes(buf.length);
-          return buf;
-        } catch (e) {
-          lastErr = e;
-          setMsg("Bağlantı sorunu, tekrar deneniyor (" + attempt + "/5)…", null);
-          await new Promise((r) => setTimeout(r, 1000 * attempt));
-        }
-      }
-      throw new Error("indirilemedi: " + name + " (" + lastErr.message + ")");
-    }
+<!-- 5. Bu sunucunun config'i (canlı) -->
+<section id="config" class="alt">
+  <div class="wrap">
+    <h2>Bu sunucunun config'i <span class="live" id="cfg-live" hidden>CANLI</span></h2>
+    <p class="lead">Teori bu kadar. Aşağıdaki dosyalar, şu an bu sayfayı yayınlayan NixOS'un <b>gerçek</b> yapılandırması. Web sunucusu, HTTPS sertifikası, güvenlik duvarı ve 5 dakikada bir güncellenen durum servisi: hepsi bu birkaç satırdan kuruldu.</p>
+    <div class="viewer">
+      <div>
+        <div class="tabs" role="tablist" id="cfg-tabs"></div>
+        <div class="code" id="cfg-code"><div class="path">Yükleniyor…</div></div>
+      </div>
+      <div class="explain">
+        <h3>Bu dosyada neler var?</h3>
+        <p class="sub">Bir ayara tıkla, dosyadaki yerini göstereyim.</p>
+        <div id="cfg-opts"></div>
+        <div class="how">Değiştirmek için: dosyayı düzenle, <code>nixos-rebuild switch</code> çalıştır. Beğenmezsen <code>nixos-rebuild switch --rollback</code> ile bir önceki hâle dön.</div>
+      </div>
+    </div>
+  </div>
+</section>
 
-    async function downloadImage() {
-      const manifest = await (await fetch("./image/manifest.json?v=3", { cache: "no-store" })).json();
-      const parts = [];
-      let done = 0;
-      for (let i = 0; i < manifest.files.length; i++) {
-        parts.push(await fetchPart(manifest.files[i], manifest.sizes && manifest.sizes[i], (n) => {
-          done += n;
-          setMsg("Sistem indiriliyor…", Math.min(99, Math.floor(done * 100 / manifest.compressedSize)));
-        }));
-      }
-      setMsg("Açılıyor…", 100);
-      const gz = new Blob(parts);
-      // new Response(stream).blob() buyuk akislarda "Failed to fetch" ile dusuyor;
-      // akisi parca parca okuyup Blob'u kendimiz kuruyoruz.
-      const reader = gz.stream().pipeThrough(new DecompressionStream("gzip")).getReader();
-      const chunks = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-      }
-      return URL.createObjectURL(new Blob(chunks, { type: "application/wasm" }));
-    }
+<!-- 6. /nix/store -->
+<section id="store">
+  <div class="wrap">
+    <h2>Sihrin kaynağı: /nix/store</h2>
+    <p class="lead">Her paket <code>/nix/store</code> altında hash'li bir klasöre kurulur. Bu yüzden aynı programın farklı sürümleri çakışmadan yan yana durabilir.</p>
+    <div class="store">
+      <div>
+        <div class="feat"><div class="ic" style="background:var(--blue)"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg></div><div><h3>Her paket kendi klasöründe</h3><p>Programlar /usr/bin gibi ortak klasörlere dağılmaz. Klasör adındaki hash, paketin kaynak kodu ve tüm bağımlılıklarından hesaplanır.</p></div></div>
+        <div class="feat"><div class="ic" style="background:var(--purple)"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5"/></svg></div><div><h3>Farklı sürümler yan yana</h3><p>Python 3.11 ile 3.12 aynı anda kurulu olabilir. Her program hangi sürüme ihtiyaç duyuyorsa onu kullanır.</p></div></div>
+        <div class="feat"><div class="ic" style="background:var(--green)"><svg width="28" height="28" viewBox="0 0 24 24" fill="#fff"><path d="M10 2a2 2 0 0 1 2 2v1h4a1 1 0 0 1 1 1v4h1a2 2 0 1 1 0 4h-1v4a1 1 0 0 1-1 1h-4v-1a2 2 0 1 0-4 0v1H4a1 1 0 0 1-1-1v-4h1a2 2 0 1 0 0-4H3V6a1 1 0 0 1 1-1h4V4a2 2 0 0 1 2-2z"/></svg></div><div><h3>"Dependency hell" neredeyse yok</h3><p>Bir programı güncellemek başka bir programın kütüphanesini ezmez, yani başka bir şeyi bozmaz.</p></div></div>
+      </div>
+      <div class="card tree">
+        <div class="root">📁 /nix/store/ <span class="live" id="store-live" hidden>BU SUNUCUDAN</span></div>
+        <div id="store-items">
+          <div class="item"><span class="h">a1b2c3…-</span><b>python-3.11</b></div>
+          <div class="item"><span class="h">x9y8z7…-</span><b>python-3.12</b></div>
+          <div class="item"><span class="h">k4l5m6…-</span><b>firefox-132</b></div>
+          <div class="item"><span class="h">q7w8e9…-</span><b>git-2.47</b></div>
+        </div>
+        <div class="meta" id="store-meta"></div>
+      </div>
+    </div>
+  </div>
+</section>
 
-    function startTerminal(imageUrl) {
-      $("term-wrap").style.display = "block";
-      $("keys").style.display = "flex";
-      const xterm = new Terminal({
-        fontSize: window.innerWidth < 500 ? 12 : 14,
-        fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-        theme: { background: "#000000" },
-        cursorBlink: true,
+<!-- 7. Generations -->
+<section id="generations" class="alt">
+  <div class="wrap">
+    <h2>Bir şey bozulursa? Generations</h2>
+    <p class="lead">NixOS her "rebuild" işleminde eski sistemi silmez, yeni hâli bir "generation" (nesil) olarak ekler. Güncelleme bir şeyi bozarsa birkaç saniyede önceki çalışan hâle dönebilirsin.</p>
+    <div class="card">
+      <b style="color:var(--navy)">Bu sunucunun generation'ları</b> <span class="live" id="gen-live" hidden>CANLI</span>
+      <div class="gens" id="gens">
+        <div class="gen"><div class="dot">Gen 1</div><b>İlk kurulum</b></div><div class="bar"></div>
+        <div class="gen"><div class="dot">Gen 2</div><b>+ PostgreSQL eklendi</b></div><div class="bar"></div>
+        <div class="gen"><div class="dot" style="background:var(--red)">Gen 3</div><b>Yeni kernel… açılmıyor!</b></div>
+      </div>
+      <p class="offline" id="gen-note">Örnek: sunumdaki senaryo. Sunucuda açıldığında gerçek liste görünür.</p>
+    </div>
+    <div class="rollback" style="margin-top:26px">
+      <div class="ic"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M4 4v6h6"/><path d="M5 10a8 8 0 1 1 2 6"/></svg></div>
+      <div><code>sudo nixos-rebuild switch --rollback</code><br><span style="color:var(--muted)">ya da bilgisayar açılırken boot menüsünden eski generation'ı seç</span></div>
+    </div>
+    <p class="offline" style="margin-top:20px"><b>Not:</b> eski generation'lar disk kaplar; <code>sudo nix-collect-garbage -d</code> ile temizlenir.</p>
+  </div>
+</section>
+
+<!-- 8. Flakes ve Home Manager -->
+<section id="ileri">
+  <div class="wrap">
+    <h2>Biraz daha ileri: Flakes ve Home Manager</h2>
+    <p class="lead">Aynı fikir, sistemin ötesine: proje bağımlılıkları ve kullanıcı ayarları da kodla tarif edilir.</p>
+    <div class="grid3">
+      <div class="card adv">
+        <div class="ic" style="background:var(--purple)"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h1zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg></div>
+        <h3>Flakes</h3>
+        <p>Projenin hangi paket sürümlerini kullandığı <code>flake.lock</code> dosyasına kilitlenir. Böylece aynı yapılandırma bugün de, bir yıl sonra da, başka bir bilgisayarda da birebir aynı sistemi kurar.</p>
+        <em style="color:var(--purple)">Resmi olarak hâlâ "deneysel" ama topluluk çok yaygın kullanıyor</em>
+      </div>
+      <div class="card adv">
+        <div class="ic" style="background:var(--blue)"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z"/></svg></div>
+        <h3>Home Manager</h3>
+        <p>Sadece sistemi değil, kullanıcıya ait ayarları da (zsh, git, vim gibi dotfiles) Nix ile yönetir. Ayarlar da tıpkı sistem gibi kodla tarif edilir.</p>
+        <em style="color:var(--blue)">Yeni bilgisayara geçince tüm ayarların tek komutla gelir</em>
+      </div>
+      <div>
+        <h3 style="margin:0 0 14px;font-size:22px;color:var(--navy)">Bonus: kurmadan dene</h3>
+        <div class="term"><div class="dots"><i></i><i></i><i></i></div><pre><span class="p">$</span> nix-shell -p cowsay
+<span class="p">$</span> cowsay merhaba
+ _________
+&lt; merhaba &gt;
+ ---------
+        \   ^__^
+         \  (oo)\_______
+            (__)\       )\/\
+                ||----w |
+                ||     ||</pre></div>
+        <p style="color:var(--muted)">nix-shell ile bir programı geçici bir ortamda çalıştırırsın. Shell'den çıkınca program sistemde kalmaz, ortalık temiz kalır.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9. Artılar ve eksiler -->
+<section id="artieksi" class="alt">
+  <div class="wrap">
+    <h2>Artıları ve eksileri</h2>
+    <p class="lead">Kısaca: çok güçlü ama başlangıçta sabır istiyor. Önce sanal makinede denemek iyi bir fikir.</p>
+    <div class="grid2 pc">
+      <div class="plus">
+        <h3><span class="ic" style="background:var(--green)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Artıları</h3>
+        <div class="boxes">
+          <div class="box"><b>Kolay geri alma</b><span>Bozulan bir güncellemeden saniyeler içinde dönülür</span></div>
+          <div class="box"><b>Tekrarlanabilir</b><span>Aynı dosya, her bilgisayarda aynı sistem</span></div>
+          <div class="box"><b>Dev paket deposu</b><span>120.000+ paketle en büyük depolardan biri</span></div>
+          <div class="box"><b>Sürüm çakışması yok</b><span>Aynı programın farklı sürümleri yan yana durur</span></div>
+        </div>
+      </div>
+      <div class="minus">
+        <h3><span class="ic" style="background:var(--red)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>Eksileri</h3>
+        <div class="boxes">
+          <div class="box"><b>Öğrenme eğrisi dik</b><span>Alışılmış Linux bilgisi her zaman işe yaramaz</span></div>
+          <div class="box"><b>Nix dili garip</b><span>Fonksiyonel bir dil, ilk başta kafa karıştırır</span></div>
+          <div class="box"><b>Dağınık dokümantasyon</b><span>Bilgi wiki, forum ve bloglara dağılmış durumda</span></div>
+          <div class="box"><b>Hazır binary sorunu</b><span>İnternetten indirilen programlar direkt çalışmayabilir (klasik /usr/lib yapısı yok)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 10. Mini test -->
+<section id="test">
+  <div class="wrap">
+    <h2>Mini test: ne kadar dinlediniz?</h2>
+    <p class="lead">Bir şıkka tıkla; doğru cevap hemen görünür.</p>
+    <div class="quiz" id="quiz"></div>
+    <div class="score" id="score"></div>
+  </div>
+</section>
+
+<!-- 11. Dene -->
+<section id="dene" class="try">
+  <div class="wrap">
+    <h2>Kendin dene</h2>
+    <p class="lead">İki yol var: gerçek bir NixOS'a bağlan ya da Nix'i tamamen tarayıcında çalıştır.</p>
+    <div class="grid2">
+      <div class="card">
+        <h3>Gerçek NixOS terminali</h3>
+        <p>Bu sunucudaki NixOS'a tarayıcıdan bağlan. İnternet var, paketler cache.nixos.org'dan iner.</p>
+        <div class="cmds">nixos-version
+cat /etc/nixos/configuration.nix
+nix-shell -p cowsay --run "cowsay Merhaba NixOS"
+nix-env --list-generations -p /nix/var/nix/profiles/system</div>
+        <a class="btn primary" href="https://212-16-94-232.sslip.io/terminal/">Terminali aç ↗</a>
+      </div>
+      <div class="card">
+        <h3>Nix tarayıcıda</h3>
+        <p>WebAssembly ile tarayıcında çalışan küçük bir Linux; içinde Nix paket yöneticisi var. Sunucuya hiç bağlanmaz.</p>
+        <div class="cmds">nix --version
+nix eval --expr '1 + 2'
+hello
+figlet NixOS</div>
+        <a class="btn ghost" href="./deneme.html">Tarayıcıda başlat</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">NixOS tanıtımı · Hazırlayan: Toprak Öz · Kaynak: <a href="https://github.com/torpack/nixostest" style="color:#b9c8e8">github.com/torpack/nixostest</a> · <span id="foot-updated"></span></div>
+</footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- Mini test ----------
+  const QUIZ = [
+    ["NixOS'ta sistem ayarları hangi dosyada tutulur?", ["/etc/fstab", "/etc/nixos/configuration.nix", "~/.bashrc", "/etc/apt/sources.list"], 1, "var(--blue)"],
+    ["Nix paketleri nerede saklanır?", ["/usr/bin", "/opt", "/nix/store", "/var/lib"], 2, "var(--purple)"],
+    ["Güncellemeden sonra sistem bozuldu. En kolay çözüm?", ["Format atmak", "Önceki generation'a dönmek", "Paketi elle silmek", "BIOS'u sıfırlamak"], 1, "var(--green)"],
+    ["NixOS'un yapılandırma yaklaşımı hangisidir?", ["Deklaratif", "İmperatif", "Rastgele", "Sadece grafik arayüz"], 0, "var(--orange)"],
+    ["Kullanıcı ayarlarını (dotfiles) Nix ile yöneten araç?", ["Flatpak", "Snap", "Docker", "Home Manager"], 3, "var(--red)"],
+  ];
+  let answered = 0, correct = 0;
+  QUIZ.forEach(([q, opts, right, color], i) => {
+    const card = document.createElement("div");
+    card.className = "card q";
+    card.innerHTML = `<h3><span class="num" style="background:${color}">${i + 1}</span>${esc(q)}</h3>`;
+    const btns = opts.map((o, j) => {
+      const b = document.createElement("button");
+      b.textContent = "ABCD"[j] + ")  " + o;
+      b.addEventListener("click", () => {
+        btns.forEach((x) => (x.disabled = true));
+        btns[right].classList.add("right");
+        if (j !== right) b.classList.add("wrong"); else correct++;
+        answered++;
+        if (answered === QUIZ.length) $("score").textContent = `Sonuç: ${correct} / ${QUIZ.length}` + (correct === QUIZ.length ? " 🎉 Tam puan!" : "");
       });
-      const fit = new FitAddon.FitAddon();
-      xterm.loadAddon(fit);
-      xterm.open($("terminal"));
-      fit.fit();
-      window.addEventListener("resize", () => fit.fit());
+      card.append(b);
+      return b;
+    });
+    $("quiz").append(card);
+  });
 
-      const { master, slave } = openpty();
-      const termios = slave.ioctl("TCGETS");
-      termios.iflag &= ~(ISTRIP | INLCR | IGNCR | ICRNL | IXON);
-      termios.oflag &= ~(OPOST);
-      termios.lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
-      slave.ioctl("TCSETS", new Termios(termios.iflag, termios.oflag, termios.cflag, termios.lflag, termios.cc));
-      xterm.loadAddon(master);
+  // ---------- Nix sözdizimi renklendirme ----------
+  const TOKEN = /(#[^\n]*)|("(?:[^"\\]|\\.)*"|''[\s\S]*?'')|\b(true|false|null)\b|\b(let|in|with|inherit|rec|import|if|then|else)\b|\b(\d+)\b|([A-Za-z_][\w'-]*(?:\.[A-Za-z_"][\w'".-]*)*)(?=\s*=[^=])/g;
+  function highlight(src) {
+    let out = "", last = 0, m;
+    TOKEN.lastIndex = 0;
+    while ((m = TOKEN.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      const t = esc(m[0]);
+      if (m[1]) out += `<span class="nix-c">${t}</span>`;
+      else if (m[2]) out += `<span class="nix-s">${t}</span>`;
+      else if (m[3]) out += `<span class="nix-b">${t}</span>`;
+      else if (m[4]) out += `<span class="nix-k" style="color:#c792ea">${t}</span>`;
+      else if (m[5]) out += `<span class="nix-n">${t}</span>`;
+      else out += `<span class="nix-k">${t}</span>`;
+      last = m.index + m[0].length;
+    }
+    return out + esc(src.slice(last));
+  }
 
-      const worker = new Worker("./worker.js?v=3");
-      worker.postMessage({ type: "init", imagename: imageUrl });
-      new TtyServer(slave).start(worker);
+  // ---------- Ayar açıklamaları ----------
+  const EXPLAIN = [
+    [/^\s*imports\s*=/, "imports", "Başka .nix dosyalarını bu yapılandırmaya katar. Büyük sistemler böyle parçalara bölünür."],
+    [/modulesPath|lxc-container\.nix/, "lxc-container.nix", "NixOS'un hazır modülü: sistemi bir konteynerde çalışacak şekilde ayarlar (bu NixOS, bir Ubuntu sunucunun içindeki Incus konteynerinde)."],
+    [/networking\.hostName/, "networking.hostName", "Bilgisayarın adı. Tek satır; NixOS gerisini (hosts dosyası, hostname servisi) kendisi yapar."],
+    [/^\s*networking\s*=\s*\{/, "networking", "Ağ ayarları. Burada klasik dhcpcd kapatılıp systemd-networkd kullanılıyor."],
+    [/systemd\.network\b/, "systemd.network", "eth0 arayüzü DHCP ile IP alsın diye systemd-networkd yapılandırması."],
+    [/system\.stateVersion/, "system.stateVersion", "Sistemin ilk kurulduğu NixOS sürümü. Veri biçimleri bu sürüme göre korunur; sürüm yükseltirken bile değiştirilmez."],
+    [/security\.acme/, "security.acme", "Let's Encrypt ile ücretsiz HTTPS sertifikası. Sertifika alma ve yenileme otomatik."],
+    [/services\.nginx\b/, "services.nginx", "Bu sayfayı sana gönderen web sunucusu. Tek blokla kuruldu, ayrı bir nginx.conf yazılmadı."],
+    [/enableACME/, "enableACME", "Bu site için sertifikayı alır; forceSSL ile de http istekleri https'e yönlenir."],
+    [/locations\./, "locations", "Hangi adresin nereye gideceği: site dosyaları, /terminal/ (web terminali) ve /config/ (şu an okuduğun dosyalar)."],
+    [/allowedTCPPorts/, "networking.firewall", "Güvenlik duvarı: sadece 80 (HTTP) ve 443 (HTTPS) açık. Gerisi kapalı."],
+    [/systemd\.services\./, "systemd.services", "Kendi servisimiz: sistem durumunu (generation'lar, /nix/store) JSON olarak yazar. Unit dosyası elle yazılmadı, NixOS üretti."],
+    [/systemd\.timers\./, "systemd.timers", "Durum servisini 5 dakikada bir çalıştıran zamanlayıcı (cron'un systemd hâli)."],
+    [/pkgs\.writeShellScript/, "pkgs.writeShellScript", "Betik de /nix/store'a bir paket olarak kurulur; kullandığı programların (jq, coreutils) tam yolları içine yazılır."],
+    [/AUTOGENERATED/, "otomatik dosya", "Bu dosyayı Incus üretti, elle düzenlenmez. Konteynerin adını belirler."],
+  ];
 
-      sendToTerm = (text) => { master.ldisc.writeFromLower(Array.from(new TextEncoder().encode(text))); xterm.focus(); };
-      document.querySelectorAll(".sample button").forEach((b) => (b.disabled = false));
-      const keys = { tab: "\t", ctrlc: "\x03", up: "\x1b[A", down: "\x1b[B", clear: "clear\r" };
-      document.querySelectorAll("#keys button").forEach((b) =>
-        b.addEventListener("click", () => { master.ldisc.writeFromLower(Array.from(new TextEncoder().encode(keys[b.dataset.k]))); xterm.focus(); }));
+  const FILES = ["configuration.nix", "site.nix", "incus.nix"];
+  const loaded = {};
+  let current = null;
 
-      setMsg("Linux açılıyor, bu 1-2 dakika sürebilir…", null);
-      $("fill").style.width = "100%";
-      $("hint").textContent = "Komut satırı göründüğünde yazmaya başlayabilirsiniz. Telefonda klavyeyi açmak için siyah alana dokunun.";
-      xterm.onData(() => { $("status").style.display = "none"; fit.fit(); });
+  function render(name) {
+    current = name;
+    document.querySelectorAll("#cfg-tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.f === name));
+    const src = loaded[name];
+    const lines = highlight(src.replace(/\s+$/, "")).split("\n");
+    $("cfg-code").innerHTML = `<div class="path">/etc/nixos/${esc(name)} · ${src.split("\n").length} satır</div><table>` +
+      lines.map((l, i) => `<tr id="L${i + 1}"><td class="ln">${i + 1}</td><td>${l || " "}</td></tr>`).join("") + "</table>";
+    const raw = src.split("\n");
+    const opts = $("cfg-opts");
+    opts.innerHTML = "";
+    const seen = new Set();
+    for (const [re, title, text] of EXPLAIN) {
+      const idx = raw.findIndex((l) => re.test(l));
+      if (idx < 0 || seen.has(title)) continue;
+      seen.add(title);
+      const d = document.createElement("div");
+      d.className = "opt";
+      d.innerHTML = `<code>${esc(title)}</code><p>${esc(text)}</p>`;
+      d.addEventListener("click", () => {
+        document.querySelectorAll("#cfg-code tr.hl").forEach((r) => r.classList.remove("hl"));
+        const row = $("L" + (idx + 1));
+        if (!row) return;
+        row.classList.add("hl");
+        const box = $("cfg-code");
+        box.scrollTo({ top: row.offsetTop - 60, behavior: "smooth" });
+      });
+      opts.append(d);
+    }
+    if (!opts.children.length) opts.innerHTML = `<p class="offline">Bu dosya için açıklama yok.</p>`;
+  }
+
+  async function loadConfig() {
+    const tabs = $("cfg-tabs");
+    for (const f of FILES) {
+      try {
+        const r = await fetch("./config/" + f, { cache: "no-store" });
+        if (!r.ok) continue;
+        const t = await r.text();
+        if (t.trim().startsWith("<")) continue; // HTML hata sayfası
+        loaded[f] = t;
+        const b = document.createElement("button");
+        b.textContent = f; b.dataset.f = f; b.setAttribute("role", "tab");
+        b.addEventListener("click", () => render(f));
+        tabs.append(b);
+      } catch (e) {}
+    }
+    if (Object.keys(loaded).length) {
+      $("cfg-live").hidden = false;
+      render(Object.keys(loaded)[0]);
+    } else {
+      // Sunucuda değilsek (ör. GitHub Pages) sunumdaki örneği göster
+      loaded["örnek configuration.nix"] = `{ config, pkgs, ... }: {\n  # bilgisayar adı ve saat dilimi\n  networking.hostName = "web-sunucu";\n  time.timeZone = "Europe/Istanbul";\n  # web sunucusu ve SSH açık olsun\n  services.nginx.enable = true;\n  services.openssh.enable = true;\n  # kurulu olacak programlar\n  environment.systemPackages = with pkgs;\n    [ git vscode firefox ];\n}\n`;
+      const b = document.createElement("button");
+      b.textContent = "örnek configuration.nix"; b.dataset.f = "örnek configuration.nix";
+      tabs.append(b);
+      render("örnek configuration.nix");
+      $("cfg-code").insertAdjacentHTML("afterbegin", `<div class="path">Gerçek dosyalar sadece sunucuda görünür: <a style="color:#8fc0ea" href="https://212-16-94-232.sslip.io/#config">212-16-94-232.sslip.io</a></div>`);
+    }
+  }
+
+  // ---------- Canlı durum ----------
+  async function loadStatus() {
+    let s;
+    try {
+      const r = await fetch("./durum.json", { cache: "no-store" });
+      if (!r.ok) throw 0;
+      s = await r.json();
+    } catch (e) {
+      $("hero-version").textContent = "26.05 (örnek)";
+      return;
+    }
+    $("hero-version").textContent = s.surum;
+    $("hero-live").innerHTML = `<span class="live">CANLI</span>`;
+    $("foot-updated").textContent = "Durum: " + s.guncellendi;
+
+    // /nix/store
+    if (s.store && s.store.ornekler && s.store.ornekler.length) {
+      $("store-live").hidden = false;
+      $("store-items").innerHTML = s.store.ornekler.map((p) => {
+        const m = p.match(/^([a-z0-9]{32})-(.*)$/);
+        return m ? `<div class="item" title="/nix/store/${esc(p)}"><span class="h">${m[1].slice(0, 7)}…-</span><b>${esc(m[2])}</b></div>` : "";
+      }).join("");
+      $("store-meta").innerHTML = `Bu sunucuda <b>${s.store.yol_sayisi.toLocaleString("tr-TR")}</b> store yolu, toplam <b>${esc(s.store.boyut)}</b>. ` +
+        `Çalışan sistemin kendisi de bir store yolu:<br><code style="font-size:13px;word-break:break-all">${esc(s.sistem)}</code>`;
     }
 
-    (async () => {
-      if (!window.crossOriginIsolated) {
-        setMsg("Sayfa hazırlanıyor…", null);
-        // coi-serviceworker reloads the page once it is active.
-        setTimeout(() => {
-          if (!window.crossOriginIsolated) fail("Tarayıcınız gerekli güvenlik ayarını (SharedArrayBuffer) açamadı.");
-        }, 8000);
-        return;
-      }
-      if (typeof DecompressionStream === "undefined") {
-        fail("Tarayıcınız çok eski (DecompressionStream desteği yok).");
-        return;
-      }
-      try {
-        startTerminal(await downloadImage());
-      } catch (e) {
-        console.error(e);
-        fail("Bir hata oluştu: " + e.message);
-      }
-    })();
-  </script>
+    // Generations
+    if (s.generations && s.generations.length) {
+      $("gen-live").hidden = false;
+      const g = s.generations.slice(-5);
+      $("gens").innerHTML = g.map((x, i) =>
+        (i ? `<div class="bar"></div>` : "") +
+        `<div class="gen ${x.aktif ? "cur" : ""}"><div class="dot">Gen ${x.no}</div><b>${x.aktif ? "Şu an aktif" : "Önceki"}</b><small>${esc(x.tarih)}</small></div>`
+      ).join("");
+      $("gen-note").textContent = `Bu sunucuda şimdiye kadar ${s.generations.length} generation oluştu. Her nixos-rebuild switch yeni bir tane ekledi; eskilerinin hepsine geri dönülebilir.`;
+    }
+  }
+
+  loadConfig();
+  loadStatus();
+})();
+</script>
 </body>
 </html>
