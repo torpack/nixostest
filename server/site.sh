@@ -41,6 +41,24 @@ else
 fi
 
 log "2/5 Web terminali (ttyd) sadece konteyner koprusune ($BRIDGE_IP:7681) aliniyor"
+# Parola kontrolu NixOS'taki nginx'te yapilir. Tarayicilar websocket baglantisinda
+# Basic Auth basligini gondermedigi icin ttyd'nin kendi -c secenegi calismiyor:
+# nginx sayfada parolayi sorar, gizli bir cerez verir, websocket'i cerezle dogrular.
+COOKIE_FILE=/root/nixos-web-cerez.txt
+[ -s "$COOKIE_FILE" ] || { openssl rand -hex 24 > "$COOKIE_FILE"; chmod 600 "$COOKIE_FILE"; }
+COOKIE="$(cat "$COOKIE_FILE")"
+HTPASS="$(openssl passwd -apr1 "$WEB_PASS")"
+cx mkdir -p /var/lib/nixos-web
+printf '%s:%s\n' "$WEB_USER" "$HTPASS" | cx sh -c 'cat > /var/lib/nixos-web/htpasswd'
+cat <<EOF | cx sh -c 'cat > /var/lib/nixos-web/sayfa.conf'
+auth_basic "NixOS terminali";
+auth_basic_user_file /var/lib/nixos-web/htpasswd;
+add_header Set-Cookie "nixos_terminal=${COOKIE}; Path=/terminal/; Secure; HttpOnly; SameSite=Strict" always;
+EOF
+cat <<EOF | cx sh -c 'cat > /var/lib/nixos-web/ws.conf'
+if (\$cookie_nixos_terminal != "${COOKIE}") { return 403; }
+EOF
+cx sh -c 'chmod 755 /var/lib/nixos-web && chmod 644 /var/lib/nixos-web/*'
 cat > /etc/systemd/system/nixos-web.service <<EOF
 [Unit]
 Description=NixOS web terminali (ttyd), NixOS icindeki nginx /terminal/ uzerinden yayinlar
@@ -48,7 +66,7 @@ After=network-online.target incus.service
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/ttyd -W -i incusbr0 -p 7681 -b /terminal -t titleFixed=NixOS -t fontSize=15 -c ${WEB_USER}:${WEB_PASS} /usr/bin/incus exec ${CONTAINER} --env TERM=xterm-256color -- /run/current-system/sw/bin/bash -l
+ExecStart=/usr/bin/ttyd -W -i incusbr0 -p 7681 -b /terminal -t titleFixed=NixOS -t fontSize=15 /usr/bin/incus exec ${CONTAINER} --env TERM=xterm-256color -- /run/current-system/sw/bin/bash -l
 Restart=always
 RestartSec=2
 
@@ -131,9 +149,15 @@ in
 
       # Gercek NixOS web terminali (Ubuntu'daki ttyd)
       locations."= /terminal".return = "301 /terminal/";
+      # Parola ve cerez degeri /var/lib/nixos-web/ altinda; bu dosyada degil.
       locations."/terminal/" = {
         proxyPass = "http://@BRIDGE_IP@:7681";
+        extraConfig = "include /var/lib/nixos-web/sayfa.conf;";
+      };
+      locations."= /terminal/ws" = {
+        proxyPass = "http://@BRIDGE_IP@:7681";
         proxyWebsockets = true;
+        extraConfig = "include /var/lib/nixos-web/ws.conf;";
       };
     };
 
