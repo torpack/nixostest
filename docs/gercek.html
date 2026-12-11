@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gerçek NixOS terminali</title>
+  <script>
+    // Terminal bu sunucuda çalışıyor; başka yerden (ör. GitHub Pages) açılırsa oraya git.
+    if (!/sslip\.io$|^212\.16\.94\.232$|^localhost$/.test(location.hostname)) {
+      location.replace("https://212-16-94-232.sslip.io/gercek.html");
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #0f1420; --panel: #171e2e; --panel-2: #1f2840; --line: #2a3550;
+      --text: #e6e9ef; --muted: #9aa3b5; --accent: #7ebae4; --green: #06d6a0;
+      --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--bg); color: var(--text);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex; flex-direction: column;
+    }
+    header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; flex: none; }
+    header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+    header p { margin: 0; color: var(--muted); font-size: 13px; }
+    header a { margin-left: auto; color: var(--accent); font-size: 14px; text-decoration: none; white-space: nowrap; }
+    .live { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: #08241c; background: var(--green); padding: 1px 8px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+    main { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 0 12px 12px; }
+    .term-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+    iframe { flex: 1; width: 100%; border: 0; border-radius: 12px; background: #000; }
+    #keys { display: flex; gap: 6px; }
+    #keys button {
+      flex: 1; background: var(--panel); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 0; font: 600 13px var(--mono); cursor: pointer;
+    }
+    aside { width: 380px; flex: none; overflow-y: auto; background: var(--panel); border-radius: 12px; padding: 14px; }
+    aside > h2 { font-size: 16px; margin: 0 0 2px; }
+    aside > p { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    .group { margin-bottom: 16px; }
+    .group h3 { font-size: 13px; font-weight: 700; color: var(--accent); margin: 0 0 8px; }
+    .sample { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    .sample code { display: block; font: 13px/1.45 var(--mono); color: #cfe0ff; white-space: pre-wrap; word-break: break-word; }
+    .sample p { margin: 6px 0 8px; color: var(--muted); font-size: 13px; }
+    .sample button {
+      background: #5277c3; color: #fff; border: 0; border-radius: 7px; padding: 5px 14px;
+      font: 600 13px inherit; cursor: pointer;
+    }
+    .sample button:hover { background: #6189d8; }
+    #toast {
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+      background: #f0c674; color: #2a2000; padding: 8px 16px; border-radius: 10px; font-size: 14px; display: none;
+    }
+    @media (max-width: 860px) {
+      main { flex-direction: column; }
+      .term-col { min-height: 60vh; }
+      aside { width: auto; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg width="28" height="28" viewBox="-50 -50 100 100" aria-hidden="true">
+      <g stroke="#7ebae4" stroke-width="8" stroke-linecap="round" fill="none">
+        <g id="a"><path d="M0 0V-44"/><path d="M0-26L-12-38"/><path d="M0-26L12-38"/></g>
+        <use href="#a" transform="rotate(60)"/><use href="#a" transform="rotate(120)"/>
+        <use href="#a" transform="rotate(180)"/><use href="#a" transform="rotate(240)"/><use href="#a" transform="rotate(300)"/>
+      </g>
+    </svg>
+    <div>
+      <h1>Gerçek NixOS terminali <span class="live">CANLI</span></h1>
+      <p>Bu sunucudaki NixOS'a bağlısın. İnternet var; paketler cache.nixos.org'dan iner.</p>
+    </div>
+    <a href="./">← NixOS tanıtımı</a>
+  </header>
+
+  <main>
+    <div class="term-col">
+      <iframe id="term" src="./terminal/" title="NixOS terminali"></iframe>
+      <div id="keys">
+        <button data-k="tab">Tab</button>
+        <button data-k="ctrlc">Ctrl-C</button>
+        <button data-k="up">↑</button>
+        <button data-k="down">↓</button>
+        <button data-k="clear">clear</button>
+      </div>
+    </div>
+    <aside>
+      <h2>Hazır örnekler</h2>
+      <p>"Çalıştır"a bas, komut soldaki gerçek NixOS'ta çalışsın. Sunumdaki konuların sırasıyla.</p>
+      <div id="samples"></div>
+    </aside>
+  </main>
+  <div id="toast"></div>
+
+  <script>
+    const GROUPS = [
+      ["Sistemi tanı", [
+        ["nixos-version", "Çalışan NixOS sürümü ve sürüm adı."],
+        ["head -4 /etc/os-release", "Dağıtımın kimlik bilgisi."],
+      ]],
+      ["Tek dosyada tarif: configuration.nix", [
+        ["cat /etc/nixos/configuration.nix", "Bütün sistemin tarifi. Paketler, servisler, ağ: hepsi burada."],
+        ["cat /etc/nixos/site.nix", "Bu siteyi kuran ayarlar: nginx, HTTPS sertifikası, güvenlik duvarı, durum servisi."],
+      ]],
+      ["Sihrin kaynağı: /nix/store", [
+        ["readlink -f $(which bash)", "bash /usr/bin'de değil; hash'li bir /nix/store klasöründe."],
+        ["ls /nix/store | head -15", "Her paket kendi klasöründe, adının başında hash var."],
+        ["ls /nix/store | wc -l", "Bu sistemdeki store yolu sayısı."],
+        ["readlink /run/current-system", "Çalışan sistemin kendisi de bir store yolu."],
+        ["nix-store -qR $(readlink -f $(which bash))", "bash'in tam bağımlılık listesi; her biri kendi sürümüyle sabit."],
+      ]],
+      ["Generations: geri alma", [
+        ["nixos-rebuild list-generations", "Her nixos-rebuild switch yeni bir nesil ekledi. Hepsine geri dönülebilir."],
+        ["ls -l /nix/var/nix/profiles/ | grep system", "Nesiller aslında birer bağlantı; geri dönmek bağlantıyı değiştirmek demek."],
+      ]],
+      ["Kurmadan dene: nix-shell", [
+        ["nix-shell -p cowsay --run \"cowsay Merhaba NixOS\"", "cowsay'i geçici bir ortamda çalıştırır."],
+        ["which cowsay || echo \"cowsay sistemde yok: ortalık temiz\"", "nix-shell'den sonra program sistemde kalmaz."],
+        ["nix-shell -p python3 --run \"python3 -c 'print(2 ** 100)'\"", "Python'u kurmadan 2 üzeri 100'ü hesaplar."],
+        ["nix-shell -p python312 python313 --run \"python3.12 --version; python3.13 --version\"", "Farklı sürümler yan yana: iki Python aynı anda, çakışmadan."],
+        ["nix-shell -p figlet --run \"figlet NixOS\"", "Büyük harflerle yazı."],
+      ]],
+      ["Servisler (deklaratif)", [
+        ["systemctl status nginx --no-pager | head -6", "Bu sayfayı sunan web sunucusu; site.nix'teki birkaç satırdan kuruldu."],
+        ["systemctl list-timers nixos-durum --no-pager", "Sitedeki canlı bilgileri 5 dakikada bir güncelleyen zamanlayıcı."],
+        ["cat /srv/site/durum.json", "Sitenin canlı bölümlerine giden veri."],
+      ]],
+      ["Bonus", [
+        ["nix-store --gc --print-dead 2>/dev/null | wc -l", "Silinebilecek eski store yolu sayısı (nix-collect-garbage bunları temizler)."],
+        ["uname -r", "Konteyner olduğu için çekirdek dışarıdaki Ubuntu sunucusunun çekirdeği."],
+      ]],
+    ];
+
+    const frame = document.getElementById("term");
+    const toast = (t) => {
+      const el = document.getElementById("toast");
+      el.textContent = t; el.style.display = "block";
+      clearTimeout(toast.t); toast.t = setTimeout(() => (el.style.display = "none"), 2500);
+    };
+
+    function send(data) {
+      let t = null;
+      try { t = frame.contentWindow && frame.contentWindow.term; } catch (e) {}
+      if (!t) { toast("Terminal henüz hazır değil; giriş yapıp birkaç saniye bekle."); return; }
+      if (typeof t.input === "function") t.input(data, true);
+      else t._core.coreService.triggerDataEvent(data, true);
+      t.focus();
+    }
+
+    const box = document.getElementById("samples");
+    for (const [title, items] of GROUPS) {
+      const g = document.createElement("div");
+      g.className = "group";
+      const h = document.createElement("h3"); h.textContent = title; g.append(h);
+      for (const [cmd, desc] of items) {
+        const s = document.createElement("div"); s.className = "sample";
+        const c = document.createElement("code"); c.textContent = cmd;
+        const p = document.createElement("p"); p.textContent = desc;
+        const b = document.createElement("button"); b.textContent = "Çalıştır";
+        b.addEventListener("click", () => send(cmd + "\r"));
+        s.append(c, p, b); g.append(s);
+      }
+      box.append(g);
+    }
+
+    const KEYS = { tab: "\t", ctrlc: "\x03", up: "\x1b[A", down: "\x1b[B", clear: "clear\r" };
+    document.querySelectorAll("#keys button").forEach((b) => b.addEventListener("click", () => send(KEYS[b.dataset.k])));
+  </script>
+</body>
+</html>

@@ -152,8 +152,12 @@ in
       # Parola ve cerez degeri /var/lib/nixos-web/ altinda; bu dosyada degil.
       locations."/terminal/" = {
         proxyPass = "http://@BRIDGE_IP@:7681";
-        extraConfig = "include /var/lib/nixos-web/sayfa.conf;";
+        # coi: gercek.html bu sayfayi iframe icinde acabilsin diye
+        extraConfig = coi + "include /var/lib/nixos-web/sayfa.conf;";
       };
+      # Komut panelli terminal sayfasi da ayni parolayi sorar; tarayici parolayi
+      # bir kez alir, sayfadaki terminal cercevesi de onu kullanir.
+      locations."= /gercek.html".extraConfig = coi + "include /var/lib/nixos-web/sayfa.conf;";
       locations."= /terminal/ws" = {
         proxyPass = "http://@BRIDGE_IP@:7681";
         proxyWebsockets = true;
